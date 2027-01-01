@@ -81,12 +81,14 @@ Backup scripts are in `briefready-phase2/scripts/backup.sh` (Linux/macOS/Docker)
 - Playwright E2E spec (all 4 roles): `briefready-phase2/frontend/e2e/briefready.spec.ts` (install `@playwright/test` and Chromium to execute locally against a running server).
 
 ## Documentation
-- [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) — Production Docker, Caddy HTTPS, migrations, backup/restore & rollback
-- [PHASE_10_DEPLOYMENT_PLAN.md](PHASE_10_DEPLOYMENT_PLAN.md) — Hosting comparison (Render, Railway, Fly.io, VPS) & go-live checklist
-- [PRODUCTION_VALIDATION.md](PRODUCTION_VALIDATION.md) — Verified test matrix, security headers & 4-role E2E evidence
-- [PHASE_9_REPORT.md](PHASE_9_REPORT.md) — CI root-cause fixes & production readiness assessment
-- [SECURITY_AUDIT.md](SECURITY_AUDIT.md) — Security controls & remaining risks
-- [ARCHITECTURE_AUDIT.md](ARCHITECTURE_AUDIT.md) & [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)
+All detailed reports, audits, and guides live in [`docs/`](docs/):
+- [Deployment Guide](docs/DEPLOYMENT_GUIDE.md) — Production Docker, Caddy HTTPS, migrations, backup/restore & rollback
+- [Render Deployment Plan](docs/PHASE_10_DEPLOYMENT_PLAN.md) — Hosting comparison & live Render Blueprint notes
+- [Production Validation](docs/PRODUCTION_VALIDATION.md) — Verified test matrix, security headers & 4-role E2E evidence
+- [Phase 9 Report](docs/PHASE_9_REPORT.md) — CI root-cause fixes & production readiness assessment
+- [Security Audit](docs/SECURITY_AUDIT.md) — Security controls & remaining risks
+- [Architecture Audit](docs/ARCHITECTURE_AUDIT.md) & [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
+- [Production Readiness](docs/PRODUCTION_READINESS.md) — Current verified vs. pending items
 
 ## Tests
 ```powershell
