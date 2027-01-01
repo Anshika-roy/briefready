@@ -30,19 +30,19 @@ ROLE_DESCRIPTIONS = {
 }
 
 
-def init_db(seed_demo: bool = True) -> None:
+def ensure_roles_and_permissions() -> None:
+    """Idempotently ensure core roles, permissions, and default role_permissions exist.
+    Safe to run in production even when SKIP_AUTO_SEED=1 (creates zero user accounts).
+    """
     Base.metadata.create_all(engine)
     with Session() as s:
-        # 1. Roles
         for r in core.ROLES:
             if not s.get(Role, r):
                 s.add(Role(name=r, description=ROLE_DESCRIPTIONS.get(r, "")))
-        # 2. Permissions
         for p, (label, desc) in core.PERMISSION_META.items():
             if not s.get(Permission, p):
                 s.add(Permission(name=p, label=label, description=desc))
         s.flush()
-        # 3. Default role_permissions (only if role has none yet)
         for r, default_set in core.PERMS.items():
             existing = list(s.scalars(select(RolePermission).where(RolePermission.role_name == r)))
             if not existing:
@@ -50,7 +50,11 @@ def init_db(seed_demo: bool = True) -> None:
                     s.add(RolePermission(role_name=r, permission_name=p))
         s.commit()
 
-        # 4. Ensure default Admin exists
+
+def init_db(seed_demo: bool = True) -> None:
+    ensure_roles_and_permissions()
+    with Session() as s:
+        # Ensure default Admin exists (demo/bootstrap only)
         admin = s.scalar(select(User).where(User.email == "admin@briefready.local"))
         if not admin:
             admin = User(

@@ -41,7 +41,7 @@ from .db import (
     WebhookEvent,
     now,
 )
-from .seed import init_db
+from .seed import ensure_roles_and_permissions, init_db
 
 SECRET = os.environ["JWT_SECRET"]
 if len(SECRET) < 32:
@@ -104,9 +104,11 @@ async def security_headers(request: Request, call_next):
 
 @app.on_event("startup")
 def _startup():
-    # Ensure tables, roles, permissions exist automatically on boot.
-    # Avoid seeding demo records when running pytest against an empty test DB.
-    if os.getenv("SKIP_AUTO_SEED") != "1":
+    # Always ensure tables/roles/permissions exist so fresh production DBs never fail on FK checks.
+    # Demo users/projects are ONLY created when SKIP_AUTO_SEED != "1".
+    if os.getenv("SKIP_AUTO_SEED") == "1":
+        ensure_roles_and_permissions()
+    else:
         init_db(seed_demo=True)
 
 

@@ -1,12 +1,22 @@
-# Render Blueprint for BriefReady (Docker + managed PostgreSQL)
+# Render Blueprint for BriefReady (Docker + managed PostgreSQL 16)
 # Docs: https://render.com/docs/blueprint-spec
-# NOTE: No paid resources are created until you authorize and apply this Blueprint in Render.
+#
+# Cost safety: Defaults to `plan: free` so applying this Blueprint creates NO paid resources.
+# IMPORTANT:
+#   - Render's free web plan uses ephemeral disk (uploads do NOT survive restarts on free tier).
+#   - Free Render Postgres databases expire after 30 days.
+#   - For production persistence, explicitly approve changing both plans to `starter`
+#     and uncommenting the `disk:` block below.
 services:
   - type: web
     name: briefready
     runtime: docker
+    plan: free
+    region: oregon
+    autoDeploy: true
     rootDir: briefready-phase2
     dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /api/health/ready
     envVars:
       - key: DATABASE_URL
@@ -47,13 +57,16 @@ services:
         sync: false
       - key: GITHUB_WEBHOOK_SECRET
         sync: false
-    disk:
-      name: briefready-uploads
-      mountPath: /app/uploads
-      sizeGB: 1
+    # Uncomment ONLY after approving paid Starter tier for persistent uploads:
+    # disk:
+    #   name: briefready-uploads
+    #   mountPath: /app/uploads
+    #   sizeGB: 1
 
 databases:
   - name: briefready-db
+    plan: free
+    region: oregon
     databaseName: briefready
     user: briefready
     postgresMajorVersion: "16"

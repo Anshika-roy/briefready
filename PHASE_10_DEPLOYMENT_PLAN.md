@@ -13,6 +13,19 @@
 
 > Note: Serverless-only hosts like Netlify/Vercel would require refactoring FastAPI + persistent `uploads/` storage into object storage (e.g., S3/Blobs) + serverless functions. Using Docker-native hosting preserves your verified architecture as-is.
 
+## 1.5 Render Blueprint Pre-Deployment Inspection Findings (Fixed)
+1. **Default paid plan avoided**: `render.yaml` previously omitted `plan:`, which defaults to paid Starter resources on Render. Now explicitly set to `plan: free` for both `briefready` and `briefready-db`, with the persistent `disk:` block commented out until paid Starter approval.
+2. **Fresh-DB FK startup crash fixed**: With `SKIP_AUTO_SEED=1`, a brand-new database previously skipped creating `roles`, `permissions`, and `role_permissions` — causing `POST /api/auth/register` to fail with a FK error. Startup now always calls `ensure_roles_and_permissions()` (creates zero user accounts when `SKIP_AUTO_SEED=1`).
+3. **Explicit `dockerContext: .` and `region: oregon`** added to `render.yaml`.
+4. **PostgreSQL URL normalization**: `app/db.py` and `alembic/env.py` automatically convert `postgres://` and `postgresql://` URLs emitted by Render into `postgresql+psycopg://`.
+
+### Exact Render Deployment Steps (Run by You in Render Dashboard)
+1. Open https://dashboard.render.com → **New +** → **Blueprint**.
+2. Connect GitHub repository `Anshika-roy/briefready` (branch `main`).
+3. Render detects root `render.yaml` (`plan: free` for both web & Postgres 16 — $0/mo).
+4. Click **Apply** and wait for `alembic upgrade head` + `/api/health/ready` to go green.
+5. Note: On free tier, file uploads are ephemeral and free Postgres expires after 30 days. Upgrade to `starter` and uncomment `disk:` in `render.yaml` only when you approve paid hosting.
+
 ## 2. Live Credentials & Secrets Needed Before Go-Live
 Configure these **only** in your hosting provider's secret manager (never in Git):
 - **Core**: `DATABASE_URL` (PostgreSQL 16 — use `postgresql+psycopg://...` if the provider emits `postgres://`), `JWT_SECRET` (32+ random chars), `SKIP_AUTO_SEED=1`, `SITE_DOMAIN` (VPS/Caddy only).
