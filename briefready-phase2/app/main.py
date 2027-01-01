@@ -8,12 +8,13 @@ from typing import Literal
 
 import jwt
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, text
 
-from . import ai_engine, core, doc_parser
+from . import ai_engine, ai_graph, core, doc_parser, integrations, logging_config, quote_validator, security
 from .db import (
     ActivityLog,
     Assignment,
@@ -22,6 +23,7 @@ from .db import (
     Comment,
     Deliverable,
     Document,
+    IntegrationEvent,
     Notification,
     Permission,
     Project,
@@ -43,7 +45,19 @@ SECRET = os.environ["JWT_SECRET"]
 if len(SECRET) < 32:
     raise RuntimeError("JWT_SECRET needs 32+ characters")
 
-app = FastAPI(title="BriefReady API", version="2.0.0")
+logger = logging_config.configure_logging()
+auth_limiter = security.build_auth_limiter()
+
+app = FastAPI(title="BriefReady API", version="2.1.0")
+_origins = security.cors_origins()
+if _origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 bearer = HTTPBearer()
 HERE = pathlib.Path(__file__).resolve().parent
 FRONTEND_DIST = HERE.parent / "frontend" / "dist"
@@ -64,11 +78,25 @@ DOC_STATUSES = Literal["Pending Review", "Relevant", "Needs More Info", "Not Rel
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or logging_config.new_request_id()
+    start = time.perf_counter()
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    resp.headers["X-Request-ID"] = req_id
+    if request.url.path.startswith("/api/"):
+        logger.info(
+            "api_request",
+            extra={
+                "request_id": req_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": resp.status_code,
+                "duration_ms": logging_config.elapsed_ms(start),
+            },
+        )
     return resp
 
 
@@ -95,12 +123,16 @@ def role_perms(s, role: str) -> set[str]:
 
 
 def current(c=Depends(bearer), s=Depends(db)):
-    try:
-        payload = jwt.decode(c.credentials, SECRET, algorithms=["HS256"], options={"require": ["exp", "sub"]})
-        uid = int(payload["sub"])
-    except (jwt.InvalidTokenError, ValueError):
-        raise HTTPException(401, "Session expired. Please sign in again.")
-    u = s.get(User, uid)
+    payload = security.verify_bearer_token(c.credentials, SECRET)
+    if payload.get("_provider") == "supabase":
+        email = (payload.get("email") or "").lower().strip()
+        u = s.scalar(select(User).where(User.email == email)) if email else None
+    else:
+        try:
+            uid = int(payload["sub"])
+        except (ValueError, KeyError):
+            raise HTTPException(401, "Session expired. Please sign in again.")
+        u = s.get(User, uid)
     if not u or not u.active:
         raise HTTPException(401, "Account inactive or not found.")
     return u
@@ -364,16 +396,19 @@ def shape_project(s, p: Project, full: bool = True) -> dict:
     return d
 
 
-def snapshot_project(s, p: Project, actor_id: int, note: str):
+def snapshot_project(s, p: Project, actor_id: int, note: str, is_approved: bool = False):
     ver = len(p.versions) + 1
     payload = {
         "name": p.name,
         "desc": p.desc,
+        "cat": p.cat,
         "obj": p.obj,
         "aud": p.aud,
         "deliv": p.deliv,
         "date": p.date,
         "budget": p.budget,
+        "links": p.links,
+        "notes": p.notes,
         "status": p.status,
         "items": [{"cat": i.cat, "text": i.text, "state": i.state, "ans": i.ans} for i in p.items],
     }
@@ -383,6 +418,7 @@ def snapshot_project(s, p: Project, actor_id: int, note: str):
             version_num=ver,
             snapshot_json=json.dumps(payload),
             note=note,
+            is_approved=is_approved,
             actor_id=actor_id,
         )
     )
@@ -390,7 +426,7 @@ def snapshot_project(s, p: Project, actor_id: int, note: str):
 
 def run_ai_and_store(s, p: Project, actor_id: int, replace_pending: bool = True) -> dict:
     doc_texts = [(d.filename, d.extracted_text) for d in p.docs if d.extracted_text]
-    res = ai_engine.analyse_project(
+    res = ai_graph.run_orchestrated_analysis(
         name=p.name,
         desc=p.desc,
         obj=p.obj,
@@ -402,10 +438,10 @@ def run_ai_and_store(s, p: Project, actor_id: int, replace_pending: bool = True)
         notes=p.notes,
         doc_texts=doc_texts,
     )
-    p.ai_mode = res.mode
-    p.ai_summary = res.summary
-    p.ai_keywords_json = json.dumps([k.model_dump() for k in res.keywords])
-    p.ai_pipeline_json = json.dumps([st.model_dump() for st in res.pipeline])
+    p.ai_mode = res["mode"]
+    p.ai_summary = res["summary"]
+    p.ai_keywords_json = json.dumps(res["keywords"])
+    p.ai_pipeline_json = json.dumps(res["pipeline"])
     p.ai_last_run = now()
 
     if replace_pending:
@@ -426,23 +462,31 @@ def run_ai_and_store(s, p: Project, actor_id: int, replace_pending: bool = True)
         for item in to_delete_reqs:
             s.delete(item)
         s.flush()
-        for r in res.requirements:
-            if r.text.lower().strip() in existing_texts:
+        for r in res["requirements"]:
+            if r["text"].lower().strip() in existing_texts:
                 continue
-            req = Requirement(project_id=p.id, **r.model_dump())
+            req = Requirement(
+                project_id=p.id,
+                cat=r["cat"],
+                text=r["text"],
+                why=r.get("why", ""),
+                q=r.get("q", ""),
+                src=r.get("src", ""),
+                conf=r.get("conf", "Medium"),
+            )
             s.add(req)
             s.flush()
-            if r.q:
+            if r.get("q"):
                 s.add(
                     ClarificationQuestion(
                         project_id=p.id,
                         requirement_id=req.id,
-                        question=r.q,
-                        category=r.cat,
+                        question=r["q"],
+                        category=r["cat"],
                     )
                 )
-    log_activity(s, actor_id, "AI analysis run", p.id, res.mode_label)
-    return res.model_dump()
+    log_activity(s, actor_id, "AI analysis run", p.id, f"{res['mode_label']} | orchestrator={res['orchestrator']}")
+    return res
 
 
 # ---------- Request Schemas ----------
@@ -614,21 +658,43 @@ class DeliverablePatch(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "ai_mode": "llm" if (os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")) else "demo-rule-engine"}
+    return {
+        "status": "ok",
+        "ai_mode": "llm" if (os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")) else "demo-rule-engine",
+        "auth_provider": security.auth_provider(),
+        "quote_validator": quote_validator.active_engine(),
+        "ai_orchestrator": "langgraph" if ai_graph.StateGraph is not None else "python-state-graph",
+    }
+
+
+@app.get("/api/health/live")
+def health_live():
+    return {"status": "alive"}
+
+
+@app.get("/api/health/ready")
+def health_ready(s=Depends(db)):
+    try:
+        s.execute(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(503, "Database unavailable.")
+    return {"status": "ready", "database": "ok"}
 
 
 @app.post("/api/auth/login")
-def login(b: Login, s=Depends(db)):
+def login(b: Login, request: Request, s=Depends(db)):
+    auth_limiter.check(f"login:{security.client_ip(request)}")
     u = s.scalar(select(User).where(User.email == b.email.lower().strip()))
     ok = core.check_password(b.password, u.password if u else DUMMY)
     if not (u and ok and u.active):
         raise HTTPException(401, "Wrong email or password.")
-    token = jwt.encode({"sub": str(u.id), "exp": int(time.time()) + 3600 * 8}, SECRET, algorithm="HS256")
+    token = security.issue_local_token(u.id, SECRET)
     return {"token": token, "user": public_user(s, u, include_load=True), "permissions": sorted(role_perms(s, u.role))}
 
 
 @app.post("/api/auth/register", status_code=201)
-def register(b: RegisterBody, s=Depends(db)):
+def register(b: RegisterBody, request: Request, s=Depends(db)):
+    auth_limiter.check(f"register:{security.client_ip(request)}")
     email = b.email.lower().strip()
     if s.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "An account with this email already exists.")
@@ -643,7 +709,7 @@ def register(b: RegisterBody, s=Depends(db)):
     s.flush()
     log_activity(s, u.id, "User registered", details=f"{u.name} (Client)")
     s.commit()
-    token = jwt.encode({"sub": str(u.id), "exp": int(time.time()) + 3600 * 8}, SECRET, algorithm="HS256")
+    token = security.issue_local_token(u.id, SECRET)
     return {"token": token, "user": public_user(s, u), "permissions": sorted(role_perms(s, u.role))}
 
 
@@ -801,6 +867,8 @@ def update_permissions(role_name: str, b: PermissionUpdate, u=Depends(current), 
 def list_projects(
     status: str | None = Query(None),
     q: str | None = Query(None),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     u=Depends(current),
     s=Depends(db),
 ):
@@ -815,7 +883,7 @@ def list_projects(
         if search and search not in f"{p.name} br-{p.id} {p.cat} {p.desc} {p.status}".lower():
             continue
         out.append(shape_project(s, p, full=False))
-    return out
+    return out[offset : offset + limit]
 
 
 @app.get("/api/projects/{pid}")
@@ -909,7 +977,7 @@ def analyse_preview(pid: int, u=Depends(current), s=Depends(db)):
     if p.owner_id != u.id and u.role != "Admin":
         raise HTTPException(403, "Only the owner or admin can run analysis.")
     doc_texts = [(d.filename, d.extracted_text) for d in p.docs if d.extracted_text]
-    return ai_engine.analyse_project(
+    return ai_graph.run_orchestrated_analysis(
         name=p.name,
         desc=p.desc,
         obj=p.obj,
@@ -920,7 +988,7 @@ def analyse_preview(pid: int, u=Depends(current), s=Depends(db)):
         links=p.links,
         notes=p.notes,
         doc_texts=doc_texts,
-    ).model_dump()
+    )
 
 
 class PreviewBody(BaseModel):
@@ -938,7 +1006,7 @@ class PreviewBody(BaseModel):
 @app.post("/api/ai/preview")
 def ai_preview(b: PreviewBody, u=Depends(current)):
     """Stateless preview for Step 4 of the Create New Project wizard."""
-    return ai_engine.analyse_project(**b.model_dump()).model_dump()
+    return ai_graph.run_orchestrated_analysis(**b.model_dump())
 
 
 # ---------- Requirements & Clarifications ----------
@@ -1291,8 +1359,153 @@ def act(
     if action in ("accept", "decline", "revise"):
         s.add(Review(project_id=pid, reviewer_id=u.id, action=action, reason=b.reason, deadline=b.deadline))
     move(s, u, p, status, note=note)
+    if action == "accept":
+        snapshot_project(s, p, u.id, f"Approved by {u.name}", is_approved=True)
     s.commit()
     return shape_project(s, p, full=True)
+
+
+# ---------- Immutable Brief Versioning, Diff, Rollback & Approvals ----------
+
+
+@app.get("/api/projects/{pid}/versions")
+def list_versions(pid: int, u=Depends(current), s=Depends(db)):
+    p = project(s, u, pid)
+    return [
+        {
+            "id": v.id,
+            "version_num": v.version_num,
+            "note": v.note,
+            "is_approved": bool(getattr(v, "is_approved", False)),
+            "actor": user_name(s, v.actor_id),
+            "created": day_iso(v.created),
+        }
+        for v in p.versions
+    ]
+
+
+@app.get("/api/projects/{pid}/versions/compare")
+def compare_versions(pid: int, from_v: int = Query(...), to_v: int = Query(...), u=Depends(current), s=Depends(db)):
+    p = project(s, u, pid)
+    vmap = {v.version_num: v for v in p.versions}
+    a = vmap.get(from_v)
+    b = vmap.get(to_v)
+    if not a or not b:
+        raise HTTPException(404, "Version not found.")
+    sa = json.loads(a.snapshot_json)
+    sb = json.loads(b.snapshot_json)
+    fields = ("name", "desc", "cat", "obj", "aud", "deliv", "date", "budget", "links", "notes", "status")
+    changed_fields = {
+        f: {"from": sa.get(f, ""), "to": sb.get(f, "")}
+        for f in fields
+        if sa.get(f, "") != sb.get(f, "")
+    }
+    return {
+        "from_version": from_v,
+        "to_version": to_v,
+        "changed_fields": changed_fields,
+        "from_items_count": len(sa.get("items", [])),
+        "to_items_count": len(sb.get("items", [])),
+    }
+
+
+@app.get("/api/projects/{pid}/versions/{vid}")
+def get_version(pid: int, vid: int, u=Depends(current), s=Depends(db)):
+    p = project(s, u, pid)
+    v = s.get(ProjectVersion, vid)
+    if not v or v.project_id != p.id:
+        raise HTTPException(404, "Version not found.")
+    return {
+        "id": v.id,
+        "version_num": v.version_num,
+        "note": v.note,
+        "is_approved": bool(getattr(v, "is_approved", False)),
+        "actor": user_name(s, v.actor_id),
+        "created": day_iso(v.created),
+        "snapshot": json.loads(v.snapshot_json),
+    }
+
+
+@app.post("/api/projects/{pid}/versions/{vid}/rollback")
+def rollback_version(pid: int, vid: int, u=Depends(current), s=Depends(db)):
+    need(s, u, "edit")
+    p = project(s, u, pid, True)
+    if p.owner_id != u.id and u.role != "Admin":
+        raise HTTPException(403, "Only the project owner or an admin can rollback.")
+    if p.status not in core.EDITABLE and u.role != "Admin":
+        raise HTTPException(409, "Rollback is only allowed while the project is editable.")
+    v = s.get(ProjectVersion, vid)
+    if not v or v.project_id != p.id:
+        raise HTTPException(404, "Version not found.")
+    snap = json.loads(v.snapshot_json)
+    for k in ("name", "desc", "cat", "obj", "aud", "deliv", "date", "budget", "links", "notes"):
+        if k in snap:
+            setattr(p, k, snap[k])
+    snapshot_project(s, p, u.id, f"Rolled back to version {v.version_num}")
+    log_activity(s, u.id, "Version rolled back", p.id, f"Created new version from v{v.version_num}")
+    s.commit()
+    return shape_project(s, p, full=True)
+
+
+@app.get("/api/projects/{pid}/approvals")
+def list_approvals(pid: int, u=Depends(current), s=Depends(db)):
+    project(s, u, pid)
+    rows = s.scalars(select(Review).where(Review.project_id == pid).order_by(Review.id.desc()))
+    return [
+        {
+            "id": r.id,
+            "reviewer": user_name(s, r.reviewer_id),
+            "action": r.action,
+            "reason": r.reason,
+            "deadline": r.deadline,
+            "created": day_iso(r.created),
+        }
+        for r in rows
+    ]
+
+
+# ---------- Jira & GitHub Integrations ----------
+
+
+@app.get("/api/integrations/status")
+def get_integrations_status(u=Depends(current)):
+    return integrations.integration_status()
+
+
+@app.post("/api/projects/{pid}/integrations/jira/sync")
+def sync_jira_route(pid: int, u=Depends(current), s=Depends(db)):
+    need(s, u, "review")
+    p = project(s, u, pid)
+    try:
+        res = integrations.sync_jira(p)
+        s.add(IntegrationEvent(project_id=p.id, provider="jira", status="synced", external_ref=",".join(res["created"]), actor_id=u.id))
+        log_activity(s, u.id, "Jira sync completed", p.id, f"{res['count']} issue(s) created")
+        s.commit()
+        return res
+    except ValueError as e:
+        s.add(IntegrationEvent(project_id=p.id, provider="jira", status="blocked", details=str(e), actor_id=u.id))
+        s.commit()
+        raise HTTPException(409, str(e))
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+
+
+@app.post("/api/projects/{pid}/integrations/github/sync")
+def sync_github_route(pid: int, u=Depends(current), s=Depends(db)):
+    need(s, u, "review")
+    p = project(s, u, pid)
+    try:
+        res = integrations.sync_github(p)
+        s.add(IntegrationEvent(project_id=p.id, provider="github", status="synced", external_ref=",".join(res["created"]), actor_id=u.id))
+        log_activity(s, u.id, "GitHub sync completed", p.id, f"{res['count']} issue(s) created")
+        s.commit()
+        return res
+    except ValueError as e:
+        s.add(IntegrationEvent(project_id=p.id, provider="github", status="blocked", details=str(e), actor_id=u.id))
+        s.commit()
+        raise HTTPException(409, str(e))
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
 
 
 @app.post("/api/projects/{pid}/comments", status_code=201)
@@ -1310,9 +1523,18 @@ def add_comment(pid: int, b: CommentIn, u=Depends(current), s=Depends(db)):
 
 
 @app.get("/api/notifications")
-def list_notifications(u=Depends(current), s=Depends(db)):
+def list_notifications(
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    u=Depends(current),
+    s=Depends(db),
+):
     rows = s.scalars(
-        select(Notification).where(Notification.user_id == u.id).order_by(Notification.id.desc()).limit(100)
+        select(Notification)
+        .where(Notification.user_id == u.id)
+        .order_by(Notification.id.desc())
+        .offset(offset)
+        .limit(limit)
     )
     return [
         {
@@ -1348,9 +1570,14 @@ def mark_all_read(u=Depends(current), s=Depends(db)):
 
 
 @app.get("/api/logs")
-def list_logs(limit: int = Query(150, le=500), u=Depends(current), s=Depends(db)):
+def list_logs(
+    limit: int = Query(150, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    u=Depends(current),
+    s=Depends(db),
+):
     need(s, u, "reports")
-    rows = s.scalars(select(ActivityLog).order_by(ActivityLog.id.desc()).limit(limit))
+    rows = s.scalars(select(ActivityLog).order_by(ActivityLog.id.desc()).offset(offset).limit(limit))
     return [
         {
             "id": r.id,

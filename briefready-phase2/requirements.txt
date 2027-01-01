@@ -1,6 +1,7 @@
 fastapi>=0.115,<1
 uvicorn[standard]
 sqlalchemy>=2,<3
+alembic>=1.13
 psycopg[binary]>=3
 PyJWT>=2
 python-multipart>=0.0.9
@@ -8,3 +9,5 @@ pypdf>=4
 python-docx>=1.1
 pytest
 httpx
+# Optional (install to enable LangGraph orchestration engine):
+# langgraph>=0.2

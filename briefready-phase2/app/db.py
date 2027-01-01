@@ -221,6 +221,7 @@ class ProjectVersion(Base):
     version_num: Mapped[int] = col(Integer)
     snapshot_json: Mapped[str]
     note: Mapped[str] = col(default="")
+    is_approved: Mapped[bool] = col(Boolean, default=False)
     actor_id: Mapped[int] = col(ForeignKey("users.id"))
     created: Mapped[datetime] = col(default=now)
 
@@ -275,4 +276,16 @@ class ActivityLog(Base):
     action: Mapped[str] = col(String(120))
     project_id: Mapped[int | None] = fk("projects.id")
     details: Mapped[str] = col(default="")
+    created: Mapped[datetime] = col(default=now)
+
+
+class IntegrationEvent(Base):
+    __tablename__ = "integration_events"
+    id: Mapped[int] = col(primary_key=True)
+    project_id: Mapped[int] = fk("projects.id")
+    provider: Mapped[str] = col(String(30))
+    status: Mapped[str] = col(String(30))
+    external_ref: Mapped[str] = col(String(255), default="")
+    details: Mapped[str] = col(default="")
+    actor_id: Mapped[int | None] = col(ForeignKey("users.id"))
     created: Mapped[datetime] = col(default=now)
