@@ -18,6 +18,14 @@ export interface User {
   created: string
 }
 
+export interface QuoteValidation {
+  valid: boolean
+  status: string
+  start?: number | null
+  end?: number | null
+  engine?: string
+}
+
 export interface RequirementItem {
   id: number
   cat:
@@ -37,6 +45,7 @@ export interface RequirementItem {
   conf: string
   ans: string
   state: 'pending' | 'confirmed' | 'rejected'
+  quote_validation?: QuoteValidation
   updated?: string
 }
 
@@ -130,6 +139,96 @@ export interface ProjectMetrics {
   completion_pct: number
 }
 
+export interface LinkedPartner {
+  id: string
+  numeric_id: number
+  name: string
+}
+
+export interface VersionSummary {
+  id: number
+  version_num: number
+  note: string
+  is_approved?: boolean
+  actor: string
+  created: string
+}
+
+export interface VersionCompare {
+  from_version: number
+  to_version: number
+  changed_fields: Record<string, { from: string; to: string }>
+  from_items_count: number
+  to_items_count: number
+}
+
+export interface AssignmentEntry {
+  id: number
+  kind: 'pm' | 'partner' | string
+  user_id: number
+  user_name: string
+  by: string
+  started: string
+  ended: string
+}
+
+export interface ApprovalEntry {
+  id: number
+  reviewer: string
+  action: string
+  reason: string
+  deadline: string
+  created: string
+  project_id?: string
+  project_numeric_id?: number
+  project_name?: string
+}
+
+export interface ExternalIssueLinkItem {
+  id: number
+  requirement_id: number
+  provider: 'jira' | 'github' | string
+  external_key: string
+  external_url: string
+  external_status: string
+  synced_by: string
+  created: string
+  updated: string
+}
+
+export interface IntegrationStatusData {
+  jira: {
+    configured: boolean
+    project_key: string
+    webhook_configured: boolean
+    webhook_auth_mode: string
+  }
+  github: {
+    configured: boolean
+    repo: string
+    webhook_configured: boolean
+  }
+}
+
+export interface CrossProjectDeliverable extends DeliverableItem {
+  project_id: string
+  project_numeric_id: number
+  project_name: string
+  project_status: string
+  partner_name: string
+}
+
+export interface UserHistoryData {
+  user: User
+  projects: {
+    id: string
+    name: string
+    status: string
+    relationship: string
+    updated: string
+  }[]
+}
+
 export interface Project {
   id: string
   numeric_id: number
@@ -151,6 +250,7 @@ export interface Project {
   partner: string
   partner_name: string
   partner_ids: string[]
+  linked_partners?: LinkedPartner[]
   pm: string
   pm_name: string
   pref: string
@@ -158,6 +258,8 @@ export interface Project {
   ai_mode: string
   ai_summary: string
   ai_last_run: string
+  github_repo?: string
+  jira_project_key?: string
   created: string
   updated: string
   submitted: string
@@ -171,7 +273,7 @@ export interface Project {
   comments?: CommentItem[]
   questions?: ClarificationQ[]
   revisions?: RevisionItem[]
-  versions?: { id: number; version_num: number; note: string; actor: string; created: string }[]
+  versions?: VersionSummary[]
   deliverables?: DeliverableItem[]
 }
 

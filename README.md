@@ -50,11 +50,23 @@ Created by `python -m app.setup_db` (skip with `--no-demo`):
 
 Change or remove demo accounts before any non-local deployment.
 
+## Key Routes & Capabilities (Phase 7)
+- `/dashboard` — Role-specific overview (Admin, Client, Project Manager, Partner)
+- `/projects` & `/projects/new` — Project management & 5-step creation wizard
+- `/projects/:id` — Brief & AI Analysis editor, Edit Project modal, Documents, Clarifications, Deliverables, **Versions** (history, field diff compare, rollback as new version), **Team & Partners** (multi-partner allocation + assignment history), **Integrations** (Jira/GitHub config & synced links), and Comments/Timeline
+- `/deliverables` — Dedicated cross-project Deliverables Dashboard (search, status filter, pagination, inline status updates)
+- `/approvals` — Dedicated Approval Dashboard (pending briefs, decided briefs, audit history)
+- `/admin/users`, `/admin/allocation`, `/admin/permissions`, `/admin/logs`, `/admin/analytics` — Admin console including User Activity History modal
+
 ## Tests
 ```powershell
 cd briefready-phase2
-.\.venv\Scripts\python.exe -m unittest tests.test_core
+.\.venv\Scripts\python.exe -m unittest tests.test_core tests.test_architecture_upgrades tests.test_integrations
 .\.venv\Scripts\python.exe tests\test_qa_suite.py
+
+# Frontend component tests (Vitest)
+cd frontend
+npm test
 ```
 
 For PostgreSQL integration tests:

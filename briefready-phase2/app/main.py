@@ -263,6 +263,10 @@ def shape_project(s, p: Project, full: bool = True) -> dict:
         "partner": str(p.partner_id or ""),
         "partner_name": user_name(s, p.partner_id),
         "partner_ids": [str(pid) for pid in partners],
+        "linked_partners": [
+            {"id": str(pid), "numeric_id": pid, "name": user_name(s, pid)}
+            for pid in partners
+        ],
         "pm": str(p.pm_id or ""),
         "pm_name": user_name(s, p.pm_id),
         "pref": str(p.pref_id or ""),
@@ -1215,6 +1219,148 @@ def request_document(pid: int, b: DocRequestIn, u=Depends(current), s=Depends(db
 
 
 # ---------- Deliverables ----------
+
+
+@app.get("/api/deliverables")
+def list_all_deliverables(
+    status: str | None = Query(None),
+    q: str | None = Query(None),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    u=Depends(current),
+    s=Depends(db),
+):
+    need(s, u, "view")
+    search = (q or "").lower().strip()
+    out = []
+    for p in s.scalars(select(Project).order_by(Project.id.desc())):
+        if not core.can_view(u.role, u.id, p, extra_partners(s, p.id)):
+            continue
+        for dl in p.deliverables:
+            if status and dl.status != status:
+                continue
+            if search and search not in f"{dl.title} {dl.description} {p.name} br-{p.id}".lower():
+                continue
+            out.append(
+                {
+                    "id": dl.id,
+                    "title": dl.title,
+                    "description": dl.description,
+                    "due_date": dl.due_date,
+                    "status": dl.status,
+                    "updated_by": user_name(s, dl.updated_by_id),
+                    "updated": day_iso(dl.updated),
+                    "project_id": f"BR-{p.id}",
+                    "project_numeric_id": p.id,
+                    "project_name": p.name,
+                    "project_status": p.status,
+                    "partner_name": user_name(s, p.partner_id),
+                }
+            )
+    return out[offset : offset + limit]
+
+
+@app.get("/api/approvals")
+def list_all_approvals(u=Depends(current), s=Depends(db)):
+    need(s, u, "view")
+    items = []
+    history = []
+    for p in s.scalars(select(Project).order_by(Project.id.desc())):
+        if not core.can_view(u.role, u.id, p, extra_partners(s, p.id)):
+            continue
+        items.append(
+            {
+                "project_id": f"BR-{p.id}",
+                "numeric_id": p.id,
+                "name": p.name,
+                "owner_id": str(p.owner_id),
+                "owner_name": user_name(s, p.owner_id),
+                "pm_id": str(p.pm_id or ""),
+                "pm_name": user_name(s, p.pm_id),
+                "status": p.status,
+                "feedback": p.feedback,
+                "submitted": day_iso(p.submitted),
+                "updated": day_iso(p.updated),
+                "can_decide": u.role == "Project Manager" and p.pm_id == u.id and p.status == "Under Project Manager Review" and "decide" in role_perms(s, u.role),
+            }
+        )
+        for r in s.scalars(select(Review).where(Review.project_id == p.id).order_by(Review.id.desc())):
+            history.append(
+                {
+                    "id": r.id,
+                    "project_id": f"BR-{p.id}",
+                    "project_numeric_id": p.id,
+                    "project_name": p.name,
+                    "reviewer": user_name(s, r.reviewer_id),
+                    "action": r.action,
+                    "reason": r.reason,
+                    "deadline": r.deadline,
+                    "created": day_iso(r.created),
+                }
+            )
+    history.sort(key=lambda x: x["created"], reverse=True)
+    return {"projects": items, "history": history[:100]}
+
+
+class PartnerLinkIn(BaseModel):
+    partner_id: int
+
+
+@app.post("/api/projects/{pid}/partners", status_code=201)
+def add_project_partner(pid: int, b: PartnerLinkIn, u=Depends(current), s=Depends(db)):
+    need(s, u, "assign")
+    p = project(s, u, pid, True)
+    t = s.get(User, b.partner_id)
+    if not t or not t.active or t.role != "Partner":
+        raise HTTPException(422, "Choose an active Partner account.")
+    existing = s.scalar(
+        select(ProjectPartner).where(
+            ProjectPartner.project_id == pid,
+            ProjectPartner.partner_id == b.partner_id,
+        )
+    )
+    if not existing:
+        s.add(ProjectPartner(project_id=pid, partner_id=b.partner_id, by_id=u.id))
+        if not p.partner_id:
+            p.partner_id = b.partner_id
+        s.add(Assignment(project_id=pid, user_id=b.partner_id, kind="partner", by_id=u.id))
+        notify(s, {b.partner_id}, "Partner linked", f"You were linked to {p.name}.", pid, exclude=u.id)
+        log_activity(s, u.id, "Partner linked", pid, f"{t.name} linked to {p.name}")
+        s.commit()
+    return shape_project(s, p, full=True)
+
+
+@app.delete("/api/projects/{pid}/partners/{partner_id}")
+def remove_project_partner(pid: int, partner_id: int, u=Depends(current), s=Depends(db)):
+    need(s, u, "assign")
+    p = project(s, u, pid, True)
+    link = s.scalar(
+        select(ProjectPartner).where(
+            ProjectPartner.project_id == pid,
+            ProjectPartner.partner_id == partner_id,
+        )
+    )
+    if link:
+        s.delete(link)
+    if p.partner_id == partner_id:
+        remaining = [
+            lp.partner_id
+            for lp in s.scalars(select(ProjectPartner).where(ProjectPartner.project_id == pid))
+            if lp.partner_id != partner_id
+        ]
+        p.partner_id = remaining[0] if remaining else None
+    for a in s.scalars(
+        select(Assignment).where(
+            Assignment.project_id == pid,
+            Assignment.user_id == partner_id,
+            Assignment.kind == "partner",
+            Assignment.ended.is_(None),
+        )
+    ):
+        a.ended = now()
+    log_activity(s, u.id, "Partner unlinked", pid, f"Partner #{partner_id} removed from {p.name}")
+    s.commit()
+    return shape_project(s, p, full=True)
 
 
 @app.post("/api/projects/{pid}/deliverables", status_code=201)

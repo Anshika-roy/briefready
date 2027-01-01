@@ -10,6 +10,7 @@ import {
   FileText,
   FileUp,
   History,
+  Link2,
   MessageSquare,
   Play,
   Plus,
@@ -17,12 +18,19 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Users,
   X,
   XCircle,
 } from 'lucide-react'
 import { api, downloadDocument, fmtDate, fmtDateTime } from '../api'
 import { useAuth } from '../context/AuthContext'
 import { EDITABLE_STATUSES, type Project, type RequirementItem } from '../types'
+import {
+  AssignmentsAndPartnersPanel,
+  EditProjectModal,
+  IntegrationsPanel,
+  VersionsPanel,
+} from '../components/ProjectPanels'
 import {
   Alert,
   HighlightedText,
@@ -32,7 +40,7 @@ import {
   StatusBadge,
 } from '../components/UI'
 
-type Tab = 'brief' | 'docs' | 'clarifications' | 'deliverables' | 'activity'
+type Tab = 'brief' | 'docs' | 'clarifications' | 'deliverables' | 'versions' | 'assignments' | 'integrations' | 'activity'
 
 const CATEGORIES = [
   'Confirmed',
@@ -59,7 +67,7 @@ export function ProjectDetailPage() {
 
   // Modals
   const [modal, setModal] = useState<
-    null | 'submit' | 'accept' | 'decline' | 'revise' | 'start' | 'done' | 'editReq' | 'answerReq' | 'addReq' | 'reqDoc'
+    null | 'submit' | 'accept' | 'decline' | 'revise' | 'start' | 'done' | 'editReq' | 'answerReq' | 'addReq' | 'reqDoc' | 'editProject'
   >(null)
   const [activeReq, setActiveReq] = useState<RequirementItem | null>(null)
   const [mText, setMText] = useState('')
@@ -154,6 +162,11 @@ export function ProjectDetailPage() {
         actions={
           <>
             <StatusBadge status={p.status} />
+            {canEditBrief && (
+              <button onClick={() => setModal('editProject')} className="btn-secondary">
+                <Edit3 className="h-4 w-4" /> Edit Project
+              </button>
+            )}
             {canEditBrief && EDITABLE_STATUSES.has(p.status) && isOwner && (
               <button onClick={() => setModal('submit')} className="btn-primary">
                 <Send className="h-4 w-4" /> Submit for Review
@@ -259,7 +272,10 @@ export function ProjectDetailPage() {
             ['docs', `Documents (${p.docs.length})`, <FileText className="h-4 w-4" key="d" />],
             ['clarifications', `Clarifications (${p.questions?.length || 0})`, <MessageSquare className="h-4 w-4" key="c" />],
             ['deliverables', `Deliverables (${p.deliverables?.length || 0})`, <CheckCircle2 className="h-4 w-4" key="dl" />],
-            ['activity', 'Comments & Timeline', <History className="h-4 w-4" key="a" />],
+            ['versions', `Versions (${p.versions?.length || 0})`, <History className="h-4 w-4" key="v" />],
+            ['assignments', 'Team & Partners', <Users className="h-4 w-4" key="tm" />],
+            ['integrations', 'Integrations', <Link2 className="h-4 w-4" key="in" />],
+            ['activity', 'Comments & Timeline', <Clock className="h-4 w-4" key="a" />],
           ] as [Tab, string, React.ReactNode][]
         ).map(([key, label, icon]) => (
           <button
@@ -678,7 +694,22 @@ export function ProjectDetailPage() {
         </div>
       )}
 
-      {/* TAB 5: Comments & Timeline */}
+      {/* TAB 5: Versions */}
+      {tab === 'versions' && (
+        <VersionsPanel project={p} canRollback={canEditBrief} onChanged={load} />
+      )}
+
+      {/* TAB 6: Assignments & Multi-Partner Allocation */}
+      {tab === 'assignments' && (
+        <AssignmentsAndPartnersPanel project={p} onChanged={load} />
+      )}
+
+      {/* TAB 7: Jira & GitHub Integrations */}
+      {tab === 'integrations' && (
+        <IntegrationsPanel project={p} onChanged={load} />
+      )}
+
+      {/* TAB 8: Comments & Timeline */}
       {tab === 'activity' && (
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="card p-5">
@@ -740,6 +771,14 @@ export function ProjectDetailPage() {
           </div>
         </div>
       )}
+
+      {/* Edit Project Modal */}
+      <EditProjectModal
+        open={modal === 'editProject'}
+        project={p}
+        onClose={() => setModal(null)}
+        onSaved={load}
+      />
 
       {/* Confirmation & Action Modals */}
       <Modal open={modal === 'submit'} title="Submit Project for Review" onClose={() => setModal(null)}>

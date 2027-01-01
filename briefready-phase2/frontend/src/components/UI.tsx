@@ -138,6 +138,20 @@ export function LoadingSpinner({ label = 'Loading...' }: { label?: string }) {
   )
 }
 
+export function SkeletonRows({ rows = 4 }: { rows?: number }) {
+  return (
+    <div className="card space-y-3 p-5">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="flex items-center gap-4 animate-pulse">
+          <div className="h-4 w-1/3 rounded bg-slate-200 dark:bg-slate-800" />
+          <div className="h-4 w-1/4 rounded bg-slate-100 dark:bg-slate-800/70" />
+          <div className="h-4 flex-1 rounded bg-slate-100 dark:bg-slate-800/70" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function Alert({
   kind = 'info',
   children,

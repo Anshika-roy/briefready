@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Search, Shield, UserCheck } from 'lucide-react'
+import { History, Plus, Search, Shield, UserCheck } from 'lucide-react'
 import { api, fmtDateTime, numId } from '../api'
-import type { ActivityLogItem, AnalyticsData, Project, Role, User } from '../types'
+import type { ActivityLogItem, AnalyticsData, Project, Role, User, UserHistoryData } from '../types'
 import { Alert, LoadingSpinner, Modal, PageHeader, StatCard, StatusBadge } from '../components/UI'
 
 export function AdminUsersPage({ roleFilter }: { roleFilter?: Role }) {
@@ -11,6 +11,8 @@ export function AdminUsersPage({ roleFilter }: { roleFilter?: Role }) {
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
   const [openAdd, setOpenAdd] = useState(false)
+  const [historyData, setHistoryData] = useState<UserHistoryData | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -119,19 +121,37 @@ export function AdminUsersPage({ roleFilter }: { roleFilter?: Role }) {
                     </span>
                   </td>
                   <td className="px-5 py-3.5 text-right">
-                    <button
-                      onClick={async () => {
-                        try {
-                          await api(`/users/${u.numeric_id}`, { method: 'PATCH', body: { active: !u.active } })
-                          load()
-                        } catch (err) {
-                          setError(err instanceof Error ? err.message : 'Toggle failed')
-                        }
-                      }}
-                      className="btn-secondary px-3 py-1 text-xs"
-                    >
-                      {u.active ? 'Deactivate' : 'Activate'}
-                    </button>
+                    <div className="inline-flex gap-2">
+                      <button
+                        onClick={async () => {
+                          setHistoryOpen(true)
+                          setHistoryData(null)
+                          try {
+                            const h = await api<UserHistoryData>(`/users/${u.numeric_id}/history`)
+                            setHistoryData(h)
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Failed to load history')
+                            setHistoryOpen(false)
+                          }
+                        }}
+                        className="btn-secondary px-2.5 py-1 text-xs"
+                      >
+                        <History className="h-3.5 w-3.5" /> History
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api(`/users/${u.numeric_id}`, { method: 'PATCH', body: { active: !u.active } })
+                            load()
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Toggle failed')
+                          }
+                        }}
+                        className="btn-secondary px-3 py-1 text-xs"
+                      >
+                        {u.active ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -139,6 +159,28 @@ export function AdminUsersPage({ roleFilter }: { roleFilter?: Role }) {
           </table>
         </div>
       </div>
+
+      <Modal open={historyOpen} title={`Activity History · ${historyData?.user.name || 'User'}`} onClose={() => setHistoryOpen(false)}>
+        {!historyData ? (
+          <LoadingSpinner label="Loading user project history..." />
+        ) : historyData.projects.length === 0 ? (
+          <p className="text-sm text-slate-500">No project associations recorded for this user.</p>
+        ) : (
+          <div className="max-h-80 space-y-2 overflow-y-auto">
+            {historyData.projects.map((hp) => (
+              <div key={hp.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 p-3 text-sm dark:border-slate-800">
+                <div>
+                  <Link to={`/projects/${numId(hp.id)}`} onClick={() => setHistoryOpen(false)} className="font-semibold text-brand-600 hover:underline">
+                    {hp.name}
+                  </Link>
+                  <p className="text-xs text-slate-500">{hp.id} · {hp.relationship} · Updated {fmtDateTime(hp.updated)}</p>
+                </div>
+                <StatusBadge status={hp.status} />
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
 
       <Modal open={openAdd} title="Create User Account" onClose={() => setOpenAdd(false)}>
         <form

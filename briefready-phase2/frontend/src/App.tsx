@@ -1,5 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { ToastProvider } from './components/Toast'
 import { Layout } from './components/Layout'
 import { LoadingSpinner } from './components/UI'
 import { AuthPage } from './pages/AuthPage'
@@ -7,6 +9,8 @@ import { DashboardPage } from './pages/DashboardPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { CreateProjectPage } from './pages/CreateProjectPage'
 import { ProjectDetailPage } from './pages/ProjectDetailPage'
+import { DeliverablesPage } from './pages/DeliverablesPage'
+import { ApprovalsPage } from './pages/ApprovalsPage'
 import {
   AdminAllocationPage,
   AdminAnalyticsPage,
@@ -57,7 +61,8 @@ function AppRoutes() {
         <Route path="analysis" element={<AnalysisHubPage />} />
         <Route path="documents" element={<DocumentsHubPage />} />
         <Route path="clarifications" element={<ClarificationsHubPage />} />
-        <Route path="deliverables" element={<ProjectsPage />} />
+        <Route path="deliverables" element={<DeliverablesPage />} />
+        <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="managers" element={<ManagersDirectoryPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="settings" element={<SettingsPage />} />
@@ -78,10 +83,14 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AuthProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </ErrorBoundary>
   )
 }
