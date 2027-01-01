@@ -2,6 +2,9 @@
 
 Role-based AI project requirement analysis and project management platform. It transforms unstructured client requests into structured, human-verified project briefs with review, allocation, and delivery tracking across four roles: **Admin**, **Client**, **Project Manager**, and **Partner**.
 
+- **Live deployment (Render Free Tier):** https://briefready-wc15.onrender.com
+- **API docs:** https://briefready-wc15.onrender.com/docs
+
 The application lives in [`briefready-phase2/`](briefready-phase2/).
 
 ## Stack

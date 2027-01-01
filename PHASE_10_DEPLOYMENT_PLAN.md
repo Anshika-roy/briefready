@@ -1,6 +1,15 @@
 # Phase 10 — Hosting Comparison & Live Deployment Plan
 
-**Status:** Infrastructure configs prepared; **public deployment intentionally paused pending your platform choice, authorization, and live credentials.** No paid resources were created and no secrets were committed.
+**Status:** **LIVE on Render Free Tier** — **https://briefready-wc15.onrender.com** (Blueprint `exs-dcro7c3l550s73bdjuvg`, commit `80c3130`, PostgreSQL 16.16 `briefready-db` available). No paid resources created.
+
+### Live Smoke Verification (2027-01-01)
+- `GET /api/health` → `200` (`demo-rule-engine`, `local`, `python-fallback`, `python-state-graph`)
+- `GET /api/health/live` → `200` (`{"status":"alive"}`)
+- `GET /api/health/ready` → `200` (`{"status":"ready","database":"ok"}`)
+- `GET /dashboard` (SPA) → `200` (`BriefReady` loaded)
+- `GET /api/projects` (unauthenticated) → `401`
+- Security headers observed: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, `X-Request-ID`.
+- Note: `briefready-db` (free Postgres 16.16) expires `2027-01-31T10:46:05Z`, and free web storage is ephemeral.
 
 ## 1. Hosting Platform Comparison (for BriefReady's Docker + Postgres + Uploads Architecture)
 
