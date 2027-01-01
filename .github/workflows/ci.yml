@@ -1,0 +1,73 @@
+name: BriefReady CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: briefready_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: briefready-phase2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Run Alembic migrations on PostgreSQL
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:testpassword@127.0.0.1:5432/briefready_test
+        run: alembic upgrade head
+      - name: Run unit, architecture & mocked integration tests
+        env:
+          DATABASE_URL: sqlite:///:memory:
+        run: python -m unittest tests.test_core tests.test_architecture_upgrades tests.test_integrations
+      - name: Run full QA regression suite
+        run: python tests/test_qa_suite.py
+      - name: Run PostgreSQL integration test
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres:testpassword@127.0.0.1:5432/briefready_test
+        run: pytest tests/test_api.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: briefready-phase2/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: briefready-phase2/frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  rust-validator:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: briefready-phase2/rust_validator
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test

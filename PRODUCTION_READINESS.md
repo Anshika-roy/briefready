@@ -28,4 +28,6 @@
 - Build a labelled requirements evaluation dataset before reporting any AI precision/recall metrics.
 - Move rate limiting from in-memory to Redis if running multiple backend replicas.
 - Remove legacy `app/briefready.html` and `app/api.js` once unused.
-- Audit and resolve frontend npm vulnerabilities (`npm audit`).
+- Audit and resolve frontend npm vulnerabilities (`react-router-dom` fix requires major upgrade to v7; dev-only advisories in `vite`, `vitest`, `tinypool`, `jsdom`, `parse5`, `esbuild`).
+- Run [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions to verify PostgreSQL migrations, `pytest tests/test_api.py`, and Rust `cargo test`.
+- Install `@playwright/test` + Chromium to execute `briefready-phase2/frontend/e2e/briefready.spec.ts` across all 4 roles.

@@ -58,6 +58,25 @@ Change or remove demo accounts before any non-local deployment.
 - `/approvals` — Dedicated Approval Dashboard (pending briefs, decided briefs, audit history)
 - `/admin/users`, `/admin/allocation`, `/admin/permissions`, `/admin/logs`, `/admin/analytics` — Admin console including User Activity History modal
 
+## Docker Deployment (PostgreSQL + HTTPS)
+```powershell
+cd briefready-phase2
+# Copy .env.example to .env and set JWT_SECRET (32+ chars) and POSTGRES_PASSWORD
+Copy-Item .env.example .env
+
+# Run PostgreSQL + BriefReady app (persistent pgdata and uploads volumes)
+docker compose up -d --build
+
+# Optional: include Caddy HTTPS reverse proxy (set SITE_DOMAIN in .env)
+docker compose --profile https up -d --build
+```
+
+Backup scripts are in `briefready-phase2/scripts/backup.sh` (Linux/macOS/Docker) and `briefready-phase2/scripts/backup.ps1` (Windows).
+
+## CI & E2E Tests
+- GitHub Actions workflow: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Alembic + PostgreSQL integration tests, Python QA tests, frontend build + Vitest, and Rust `cargo test`.
+- Playwright E2E spec (all 4 roles): `briefready-phase2/frontend/e2e/briefready.spec.ts` (install `@playwright/test` and Chromium to execute locally against a running server).
+
 ## Tests
 ```powershell
 cd briefready-phase2
