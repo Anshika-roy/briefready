@@ -97,6 +97,8 @@ class Project(Base):
     ai_keywords_json: Mapped[str] = col(default="[]")
     ai_pipeline_json: Mapped[str] = col(default="[]")
     ai_last_run: Mapped[datetime | None]
+    github_repo: Mapped[str] = col(String(200), default="")
+    jira_project_key: Mapped[str] = col(String(50), default="")
     created: Mapped[datetime] = col(default=now)
     updated: Mapped[datetime] = col(default=now, onupdate=now)
     submitted: Mapped[datetime | None]
@@ -289,3 +291,35 @@ class IntegrationEvent(Base):
     details: Mapped[str] = col(default="")
     actor_id: Mapped[int | None] = col(ForeignKey("users.id"))
     created: Mapped[datetime] = col(default=now)
+
+
+class ExternalIssueLink(Base):
+    __tablename__ = "external_issue_links"
+    id: Mapped[int] = col(primary_key=True)
+    project_id: Mapped[int] = fk("projects.id")
+    requirement_id: Mapped[int] = fk("requirements.id")
+    provider: Mapped[str] = col(String(30), index=True)
+    external_key: Mapped[str] = col(String(120), index=True)
+    external_url: Mapped[str] = col(String(500), default="")
+    external_status: Mapped[str] = col(String(60), default="Open")
+    synced_by_id: Mapped[int | None] = col(ForeignKey("users.id"))
+    created: Mapped[datetime] = col(default=now)
+    updated: Mapped[datetime] = col(default=now, onupdate=now)
+    __table_args__ = (
+        UniqueConstraint("project_id", "requirement_id", "provider", name="uq_ext_link_req_provider"),
+        UniqueConstraint("provider", "external_key", name="uq_ext_link_provider_key"),
+    )
+
+
+class WebhookEvent(Base):
+    __tablename__ = "webhook_events"
+    id: Mapped[int] = col(primary_key=True)
+    provider: Mapped[str] = col(String(30), index=True)
+    delivery_id: Mapped[str] = col(String(180), index=True)
+    event_type: Mapped[str] = col(String(80), default="")
+    status: Mapped[str] = col(String(30), default="processed")
+    details: Mapped[str] = col(default="")
+    received_at: Mapped[datetime] = col(default=now)
+    __table_args__ = (
+        UniqueConstraint("provider", "delivery_id", name="uq_webhook_provider_delivery"),
+    )

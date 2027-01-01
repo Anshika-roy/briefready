@@ -64,4 +64,21 @@ $env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:localdev@127.0.0.1:5432/
 ```
 
 ## Optional LLM Configuration
-Set `LLM_API_KEY` (and optionally `LLM_BASE_URL` and `LLM_MODEL`) to enable live LLM analysis. Without it, BriefReady runs in clearly labelled rule-based **Demonstration Mode**.
+Set `LLM_API_KEY` (and optionally `LLM_BASE_URL` and `LLM_MODEL`, default `gpt-5.4-mini`) to enable live LLM analysis. Without it, BriefReady runs in clearly labelled rule-based **Demonstration Mode**.
+
+## Jira & GitHub Integrations (Phase 6)
+Configure credentials in environment variables (see [`briefready-phase2/.env.example`](briefready-phase2/.env.example)). External issues are **never** created from unapproved projects or unconfirmed AI suggestions; duplicates are prevented by `external_issue_links`.
+
+### Endpoints
+- `GET /api/integrations/status` — returns credential/webhook configuration status (never exposes secrets).
+- `GET /api/projects/{pid}/integrations/links` — lists synced external Jira/GitHub issue links and statuses.
+- `PATCH /api/projects/{pid}/integrations/config` — Admin or assigned PM links a project's `github_repo` (`owner/repo`) and `jira_project_key`.
+- `POST /api/projects/{pid}/integrations/jira/sync` — creates Jira tasks for human-confirmed requirements with retry/backoff (`429`/`5xx`).
+- `POST /api/projects/{pid}/integrations/github/sync` — creates GitHub issues for human-confirmed requirements with retry/backoff (`429`/`5xx`).
+- `POST /api/webhooks/github` — verifies `X-Hub-Signature-256` (HMAC-SHA256, constant-time compare) and deduplicates by `X-GitHub-Delivery`.
+- `POST /api/webhooks/jira` — verifies using `JIRA_WEBHOOK_AUTH_MODE`:
+  - `bearer_secret` (default for Jira Cloud): `Authorization: Bearer <JIRA_WEBHOOK_SECRET>` or `X-Jira-Webhook-Secret`.
+  - `hmac_sha256` (Jira Data Center / Server): `X-Hub-Signature: sha256=<hex>`.
+  - Deduplicates by `X-Atlassian-Webhook-Identifier` (or payload SHA-256 digest).
+
+Note: Live Atlassian/GitHub API calls are **untested** locally because no external credentials are configured; local verification uses mocked HTTP calls in `tests/test_integrations.py`.

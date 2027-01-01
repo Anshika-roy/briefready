@@ -16,8 +16,8 @@
 | **GPT-5.4 mini / Live LLM** | Rule-based Demonstration Mode | Set `LLM_API_KEY` and `LLM_MODEL` (e.g. `gpt-5.4-mini`) |
 | **LangGraph Orchestrator** | Same 7-agent graph via built-in runner | `pip install langgraph` (auto-detected by `app/ai_graph.py`) |
 | **Supabase Auth** | Local HS256 JWT (`AUTH_PROVIDER=local`) | Set `AUTH_PROVIDER=supabase`, `SUPABASE_JWT_SECRET` (or `SUPABASE_JWKS_URL`) |
-| **Jira Integration** | Returns `503 not_configured` | Set `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY` |
-| **GitHub Integration** | Returns `503 not_configured` | Set `GITHUB_TOKEN`, `GITHUB_REPO` |
+| **Jira Integration** | Guardrails, duplicate prevention (`external_issue_links`), retries, status updates & webhooks verified with mocks; live sync returns `503 not_configured` | Set `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY`, `JIRA_WEBHOOK_SECRET`, `JIRA_WEBHOOK_AUTH_MODE` |
+| **GitHub Integration** | Guardrails, duplicate prevention (`external_issue_links`), retries, status updates & HMAC-SHA256 webhooks verified with mocks; live sync returns `503 not_configured` | Set `GITHUB_TOKEN`, `GITHUB_REPO`, `GITHUB_WEBHOOK_SECRET` |
 
 ## Still Required Before Public Production Launch
 - Run `tests/test_api.py` and Alembic migrations against a live PostgreSQL database.

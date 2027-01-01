@@ -23,6 +23,7 @@ from .db import (
     Comment,
     Deliverable,
     Document,
+    ExternalIssueLink,
     IntegrationEvent,
     Notification,
     Permission,
@@ -37,6 +38,7 @@ from .db import (
     Session,
     StatusHistory,
     User,
+    WebhookEvent,
     now,
 )
 from .seed import init_db
@@ -268,6 +270,8 @@ def shape_project(s, p: Project, full: bool = True) -> dict:
         "ai_mode": p.ai_mode or "demo-rule-engine",
         "ai_summary": p.ai_summary or "",
         "ai_last_run": day_iso(p.ai_last_run),
+        "github_repo": p.github_repo or "",
+        "jira_project_key": p.jira_project_key or "",
         "created": day_iso(p.created),
         "updated": day_iso(p.updated),
         "submitted": day_iso(p.submitted),
@@ -1467,9 +1471,72 @@ def list_approvals(pid: int, u=Depends(current), s=Depends(db)):
 # ---------- Jira & GitHub Integrations ----------
 
 
+class IntegrationConfigIn(BaseModel):
+    github_repo: str | None = Field(None, max_length=200)
+    jira_project_key: str | None = Field(None, max_length=50)
+
+
 @app.get("/api/integrations/status")
 def get_integrations_status(u=Depends(current)):
     return integrations.integration_status()
+
+
+@app.get("/api/projects/{pid}/integrations/links")
+def list_integration_links(pid: int, u=Depends(current), s=Depends(db)):
+    need(s, u, "view")
+    project(s, u, pid)
+    rows = s.scalars(
+        select(ExternalIssueLink)
+        .where(ExternalIssueLink.project_id == pid)
+        .order_by(ExternalIssueLink.id.desc())
+    )
+    return [
+        {
+            "id": l.id,
+            "requirement_id": l.requirement_id,
+            "provider": l.provider,
+            "external_key": l.external_key,
+            "external_url": l.external_url,
+            "external_status": l.external_status,
+            "synced_by": user_name(s, l.synced_by_id),
+            "created": day_iso(l.created),
+            "updated": day_iso(l.updated),
+        }
+        for l in rows
+    ]
+
+
+@app.patch("/api/projects/{pid}/integrations/config")
+def update_integration_config(pid: int, b: IntegrationConfigIn, u=Depends(current), s=Depends(db)):
+    if u.role == "Admin":
+        pass
+    elif u.role == "Project Manager":
+        need(s, u, "review")
+    else:
+        raise HTTPException(403, "Only admins or assigned project managers can configure integrations.")
+    p = project(s, u, pid, True)
+    if u.role == "Project Manager" and p.pm_id != u.id:
+        raise HTTPException(403, "Only the assigned manager can configure integrations.")
+    try:
+        if b.github_repo is not None:
+            p.github_repo = integrations.validate_github_repo(b.github_repo)
+        if b.jira_project_key is not None:
+            p.jira_project_key = integrations.validate_jira_key(b.jira_project_key)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    log_activity(
+        s,
+        u.id,
+        "Integration config updated",
+        p.id,
+        f"github_repo={p.github_repo or 'unset'}, jira_project_key={p.jira_project_key or 'unset'}",
+    )
+    s.commit()
+    return {
+        "project_id": f"BR-{p.id}",
+        "github_repo": p.github_repo,
+        "jira_project_key": p.jira_project_key,
+    }
 
 
 @app.post("/api/projects/{pid}/integrations/jira/sync")
@@ -1477,9 +1544,18 @@ def sync_jira_route(pid: int, u=Depends(current), s=Depends(db)):
     need(s, u, "review")
     p = project(s, u, pid)
     try:
-        res = integrations.sync_jira(p)
-        s.add(IntegrationEvent(project_id=p.id, provider="jira", status="synced", external_ref=",".join(res["created"]), actor_id=u.id))
-        log_activity(s, u.id, "Jira sync completed", p.id, f"{res['count']} issue(s) created")
+        res = integrations.sync_jira(p, session=s, actor_id=u.id)
+        s.add(
+            IntegrationEvent(
+                project_id=p.id,
+                provider="jira",
+                status="synced",
+                external_ref=",".join(res["created"])[:250],
+                details=f"created={res['count']}, skipped={res['skipped']}",
+                actor_id=u.id,
+            )
+        )
+        log_activity(s, u.id, "Jira sync completed", p.id, f"{res['count']} created, {res['skipped']} skipped")
         s.commit()
         return res
     except ValueError as e:
@@ -1487,7 +1563,10 @@ def sync_jira_route(pid: int, u=Depends(current), s=Depends(db)):
         s.commit()
         raise HTTPException(409, str(e))
     except RuntimeError as e:
-        raise HTTPException(503, str(e))
+        s.add(IntegrationEvent(project_id=p.id, provider="jira", status="error", details=str(e), actor_id=u.id))
+        s.commit()
+        code = 503 if "not configured" in str(e).lower() else 502
+        raise HTTPException(code, str(e))
 
 
 @app.post("/api/projects/{pid}/integrations/github/sync")
@@ -1495,9 +1574,18 @@ def sync_github_route(pid: int, u=Depends(current), s=Depends(db)):
     need(s, u, "review")
     p = project(s, u, pid)
     try:
-        res = integrations.sync_github(p)
-        s.add(IntegrationEvent(project_id=p.id, provider="github", status="synced", external_ref=",".join(res["created"]), actor_id=u.id))
-        log_activity(s, u.id, "GitHub sync completed", p.id, f"{res['count']} issue(s) created")
+        res = integrations.sync_github(p, session=s, actor_id=u.id)
+        s.add(
+            IntegrationEvent(
+                project_id=p.id,
+                provider="github",
+                status="synced",
+                external_ref=",".join(res["created"])[:250],
+                details=f"created={res['count']}, skipped={res['skipped']}",
+                actor_id=u.id,
+            )
+        )
+        log_activity(s, u.id, "GitHub sync completed", p.id, f"{res['count']} created, {res['skipped']} skipped")
         s.commit()
         return res
     except ValueError as e:
@@ -1505,7 +1593,111 @@ def sync_github_route(pid: int, u=Depends(current), s=Depends(db)):
         s.commit()
         raise HTTPException(409, str(e))
     except RuntimeError as e:
+        s.add(IntegrationEvent(project_id=p.id, provider="github", status="error", details=str(e), actor_id=u.id))
+        s.commit()
+        code = 503 if "not configured" in str(e).lower() else 502
+        raise HTTPException(code, str(e))
+
+
+@app.post("/api/webhooks/github")
+async def webhook_github(request: Request, s=Depends(db)):
+    raw = await request.body()
+    try:
+        valid = integrations.verify_github_signature(raw, request.headers.get("X-Hub-Signature-256"))
+    except RuntimeError as e:
         raise HTTPException(503, str(e))
+    if not valid:
+        raise HTTPException(401, "Invalid GitHub webhook signature.")
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload.")
+
+    import hashlib
+
+    delivery_id = (
+        request.headers.get("X-GitHub-Delivery", "").strip()
+        or hashlib.sha256(raw).hexdigest()
+    )
+    event_type = request.headers.get("X-GitHub-Event", "unknown").strip()
+
+    if not integrations.record_webhook_delivery(s, "github", delivery_id, event_type):
+        return {"ok": True, "duplicate": True}
+
+    updated = 0
+    if event_type == "issues" and isinstance(payload, dict):
+        repo_name = (payload.get("repository") or {}).get("full_name", "")
+        issue = payload.get("issue") or {}
+        number = issue.get("number")
+        state = str(issue.get("state", "")).capitalize()
+        if repo_name and number is not None and state:
+            ext_key = f"{repo_name}#{number}"
+            link = s.scalar(
+                select(ExternalIssueLink).where(
+                    ExternalIssueLink.provider == "github",
+                    ExternalIssueLink.external_key == ext_key,
+                )
+            )
+            if link:
+                link.external_status = state
+                updated = 1
+                log_activity(s, None, "GitHub webhook status update", link.project_id, f"{ext_key} -> {state}")
+
+    s.commit()
+    return {"ok": True, "duplicate": False, "updated_links": updated}
+
+
+@app.post("/api/webhooks/jira")
+async def webhook_jira(request: Request, s=Depends(db)):
+    raw = await request.body()
+    try:
+        valid = integrations.verify_jira_webhook(
+            raw,
+            request.headers.get("Authorization"),
+            request.headers.get("X-Jira-Webhook-Secret"),
+            request.headers.get("X-Hub-Signature"),
+        )
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    if not valid:
+        raise HTTPException(401, "Invalid Jira webhook credentials.")
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload.")
+
+    import hashlib
+
+    delivery_id = (
+        request.headers.get("X-Atlassian-Webhook-Identifier", "").strip()
+        or hashlib.sha256(raw).hexdigest()
+    )
+    event_type = str(payload.get("webhookEvent", "unknown")) if isinstance(payload, dict) else "unknown"
+
+    if not integrations.record_webhook_delivery(s, "jira", delivery_id, event_type):
+        return {"ok": True, "duplicate": True}
+
+    updated = 0
+    if isinstance(payload, dict):
+        issue = payload.get("issue") or {}
+        issue_key = str(issue.get("key", "")).strip()
+        status_name = str(((issue.get("fields") or {}).get("status") or {}).get("name", "")).strip()
+        if issue_key and status_name:
+            link = s.scalar(
+                select(ExternalIssueLink).where(
+                    ExternalIssueLink.provider == "jira",
+                    ExternalIssueLink.external_key == issue_key,
+                )
+            )
+            if link:
+                link.external_status = status_name[:60]
+                updated = 1
+                log_activity(s, None, "Jira webhook status update", link.project_id, f"{issue_key} -> {status_name}")
+
+    s.commit()
+    return {"ok": True, "duplicate": False, "updated_links": updated}
 
 
 @app.post("/api/projects/{pid}/comments", status_code=201)
