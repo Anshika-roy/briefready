@@ -1,0 +1,59 @@
+# Render Blueprint for BriefReady (Docker + managed PostgreSQL)
+# Docs: https://render.com/docs/blueprint-spec
+# NOTE: No paid resources are created until you authorize and apply this Blueprint in Render.
+services:
+  - type: web
+    name: briefready
+    runtime: docker
+    rootDir: briefready-phase2
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health/ready
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: briefready-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AUTH_PROVIDER
+        value: local
+      - key: SKIP_AUTO_SEED
+        value: "1"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: LLM_MODEL
+        value: gpt-5.4-mini
+      - key: LLM_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: JIRA_BASE_URL
+        sync: false
+      - key: JIRA_EMAIL
+        sync: false
+      - key: JIRA_API_TOKEN
+        sync: false
+      - key: JIRA_PROJECT_KEY
+        sync: false
+      - key: JIRA_WEBHOOK_AUTH_MODE
+        value: bearer_secret
+      - key: JIRA_WEBHOOK_SECRET
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+    disk:
+      name: briefready-uploads
+      mountPath: /app/uploads
+      sizeGB: 1
+
+databases:
+  - name: briefready-db
+    databaseName: briefready
+    user: briefready
+    postgresMajorVersion: "16"

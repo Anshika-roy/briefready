@@ -79,6 +79,7 @@ Backup scripts are in `briefready-phase2/scripts/backup.sh` (Linux/macOS/Docker)
 
 ## Documentation
 - [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) — Production Docker, Caddy HTTPS, migrations, backup/restore & rollback
+- [PHASE_10_DEPLOYMENT_PLAN.md](PHASE_10_DEPLOYMENT_PLAN.md) — Hosting comparison (Render, Railway, Fly.io, VPS) & go-live checklist
 - [PRODUCTION_VALIDATION.md](PRODUCTION_VALIDATION.md) — Verified test matrix, security headers & 4-role E2E evidence
 - [PHASE_9_REPORT.md](PHASE_9_REPORT.md) — CI root-cause fixes & production readiness assessment
 - [SECURITY_AUDIT.md](SECURITY_AUDIT.md) — Security controls & remaining risks
