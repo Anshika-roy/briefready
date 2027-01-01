@@ -77,6 +77,13 @@ Backup scripts are in `briefready-phase2/scripts/backup.sh` (Linux/macOS/Docker)
 - GitHub Actions workflow: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Alembic + PostgreSQL integration tests, Python QA tests, frontend build + Vitest, and Rust `cargo test`.
 - Playwright E2E spec (all 4 roles): `briefready-phase2/frontend/e2e/briefready.spec.ts` (install `@playwright/test` and Chromium to execute locally against a running server).
 
+## Documentation
+- [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) — Production Docker, Caddy HTTPS, migrations, backup/restore & rollback
+- [PRODUCTION_VALIDATION.md](PRODUCTION_VALIDATION.md) — Verified test matrix, security headers & 4-role E2E evidence
+- [PHASE_9_REPORT.md](PHASE_9_REPORT.md) — CI root-cause fixes & production readiness assessment
+- [SECURITY_AUDIT.md](SECURITY_AUDIT.md) — Security controls & remaining risks
+- [ARCHITECTURE_AUDIT.md](ARCHITECTURE_AUDIT.md) & [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)
+
 ## Tests
 ```powershell
 cd briefready-phase2

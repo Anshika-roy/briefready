@@ -8,5 +8,9 @@ description = "Deterministic quotation integrity validator for BriefReady using 
 name = "briefready_validator"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+extension-module = ["pyo3/extension-module"]
+
 [dependencies]
-pyo3 = { version = "0.22", features = ["extension-module"] }
+pyo3 = { version = "0.22", features = ["auto-initialize"] }
