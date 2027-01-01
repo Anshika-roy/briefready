@@ -28,7 +28,8 @@ services:
       - key: AUTH_PROVIDER
         value: local
       - key: SKIP_AUTO_SEED
-        value: "1"
+        # Set to "1" before using with real customer data (demo passwords are public in GitHub).
+        value: "0"
       - key: CORS_ORIGINS
         value: ""
       - key: LLM_MODEL
